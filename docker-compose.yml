@@ -40,6 +40,20 @@ services:
       timeout: 10s
       retries: 3
       start_period: 300s
+    # 2026-09-15 事故修复：设备节点显式进 runc 配置。nvidia 运行时 hook 注入的 cgroup 设备
+    # 白名单不在 runc 自己的配置里，systemd daemon-reload（每日 unattended-upgrades 必触发）
+    # 会把它重置 → 容器丢 GPU、paddle 静默降级 CPU 慢跑。此为 NVIDIA 官方 troubleshooting
+    # 「Containers losing access to GPUs: Failed to initialize NVML: Unknown Error」缓解方案②。
+    # 下方 deploy.resources 的 GPU 预留仍保留：它负责驱动库注入与选卡（1 号卡）。
+    devices:
+      - /dev/nvidia1
+      - /dev/nvidiactl
+      - /dev/nvidia-uvm
+      - /dev/nvidia-uvm-tools
+    # autoheal 看门狗只认本标（见下方 autoheal 服务）：任何原因转 unhealthy 都秒级自愈，
+    # 补上 Docker 原生 restart policy 只管进程退出、不管健康状态的缺口。
+    labels:
+      autoheal: "true"
     # GPU 透传：需宿主 nvidia-container-toolkit。
     # 钉到物理 GPU 1：GPU 0 被宿主 llama-server(Qwen) 占用，OCR 用空闲的 1 号卡，互不抢显存。
     # 容器内 paddle 只见这一张卡（编号 cuda:0）。要用全部卡改成 count: all。
@@ -50,6 +64,19 @@ services:
             - driver: nvidia
               device_ids: ['1']
               capabilities: [gpu]
+
+  # Docker 原生不会重启 unhealthy 容器（restart policy 只管进程退出；--exit-on-unhealthy
+  # 提案 docker/docker#22719 未合并），autoheal 是社区事实标准补位：轮询 Docker API，
+  # 重启 label autoheal=true 且 unhealthy 的容器——本栈里只有 ocr-service 打了标。
+  autoheal:
+    image: willfarrell/autoheal:latest
+    restart: always
+    environment:
+      - AUTOHEAL_CONTAINER_LABEL=autoheal
+      # - WEBHOOK_URL=       # 可选：接告警渠道后取消注释，重启事件会推送
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /etc/localtime:/etc/localtime:ro
 
 volumes:
   paddlex-cache:
