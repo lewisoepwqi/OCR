@@ -29,7 +29,7 @@ def test_status_empty_when_no_progress(tmp_path, monkeypatch):
     with TestClient(app) as c:
         r = c.get("/ingest/status/never-seen")
     assert r.status_code == 200
-    assert r.json() == {"contract_id": "never-seen", "steps": []}
+    assert r.json() == {"contract_id": "never-seen", "steps": [], "active": False}
 
 
 def test_status_rejects_path_traversal(tmp_path, monkeypatch):

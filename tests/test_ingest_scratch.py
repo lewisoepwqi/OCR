@@ -92,3 +92,27 @@ def test_bad_ttl_env_does_not_block_ingest(tmp_path, monkeypatch):
     # 虽然 TTL 坏，但入库仍应成功（清理是尽力而为）
     assert r.status_code == 200
     assert r.headers["content-type"] == "application/x-tar"
+
+
+def test_active_request_blocks_duplicate_until_finished(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    monkeypatch.setenv("OCR_SCRATCH_ROOT", str(tmp_path))
+    started, release = Event(), Event()
+
+    def ingest(cid, *, contracts_root):
+        started.set()
+        assert release.wait(5)
+        return {"error": "test", "stage": "build_document"}
+
+    with TestClient(create_app(ingest_fn=ingest, warmup=False)) as client, ThreadPoolExecutor(1) as pool:
+        first = pool.submit(_post, client)
+        try:
+            assert started.wait(5)
+            assert client.get("/ingest/status/c1").json()["active"] is True
+            assert _post(client).status_code == 409
+        finally:
+            release.set()
+        assert first.result().status_code == 500
+        assert client.get("/ingest/status/c1").json()["active"] is False

@@ -147,11 +147,13 @@ def parse(contract_id: str, *, contracts_root, runner=subprocess.run,
 
         cmd = [sys.executable, str(ROOT / "ocr" / f"{stage}.py"), "--id", contract_id]
         res = runner(cmd, capture_output=True, text=True, env=env)
+        diagnostic = (res.stderr or "").lower() if res.returncode else ""
         if (res.returncode and env.get("OCR_DEVICE", "gpu").startswith("gpu")
-                and "out of memory error on gpu" in (res.stderr or "").lower()):
+                and ("out of memory error on gpu" in diagnostic
+                     or "cublas_status_alloc_failed" in diagnostic)):
             entry["fallback_device"] = "cpu"
             _write_progress(contracts_root, steps)
-            print(f"{contract_id}: {stage} GPU out of memory, retrying on CPU", flush=True)
+            print(f"{contract_id}: {stage} GPU allocation failed, retrying on CPU", flush=True)
             cpu_env = {**env, "OCR_DEVICE": "cpu", "CR_OCR_CPU_RETRY": "1",
                        "CUDA_VISIBLE_DEVICES": "", "OMP_NUM_THREADS": "2"}
             res = runner(cmd, capture_output=True, text=True, env=cpu_env)
