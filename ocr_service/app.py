@@ -9,6 +9,7 @@ import os
 import shutil
 import tempfile
 import time
+import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -45,6 +46,8 @@ def prune_scratch(root: Path, ttl_hours: float) -> list[str]:
 
 
 def create_app(*, ingest_fn=None, reocr_fn=None, selftest_fn=None, warmup=True) -> FastAPI:
+    active_ids: set[str] = set()
+    active_lock = threading.Lock()
     _ingest = ingest_fn or ingest_mod.ingest
 
     def _reocr_default(cid: str, derived_root) -> dict:
@@ -109,6 +112,17 @@ def create_app(*, ingest_fn=None, reocr_fn=None, selftest_fn=None, warmup=True) 
         except StageSpecError as e:
             # 调用方声明错误：未知名/缺前置，明确报 400，不静默
             raise HTTPException(status_code=400, detail=str(e))
+        with active_lock:
+            if cid in active_ids:
+                raise HTTPException(status_code=409, detail="该合同已有 OCR 请求正在处理")
+            active_ids.add(cid)
+        try:
+            return _process_upload(cid, file, stage_list)
+        finally:
+            with active_lock:
+                active_ids.remove(cid)
+
+    def _process_upload(cid, file, stage_list):
         # 按 cid 派生固定 scratch（续跑复用）；成功打包后才清，失败保留在磁盘
         scratch = scratch_root() / cid
         derived = scratch / "derived"
@@ -155,7 +169,9 @@ def create_app(*, ingest_fn=None, reocr_fn=None, selftest_fn=None, warmup=True) 
     def ingest_status_ep(contract_id: str) -> dict:
         cid = ingest_mod.sanitize_id(contract_id)   # 归一，防只读目录穿越（与 /ingest 一致）
         steps = read_progress(scratch_root() / cid) if cid else []
-        return {"contract_id": contract_id, "steps": steps}
+        with active_lock:
+            active = cid in active_ids
+        return {"contract_id": contract_id, "steps": steps, "active": active}
 
     @app.post("/extract-marks")
     def extract_marks_ep(file: UploadFile = File(...), kind: str = Form(...)):

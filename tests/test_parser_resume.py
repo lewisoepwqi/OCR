@@ -3,6 +3,8 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from ocr_service.parser import parse, EXPECTED_ARTIFACT, read_progress
 
 
@@ -71,14 +73,18 @@ def test_failure_returns_stage_and_writes_progress(tmp_path: Path):
     assert "recognize_seals" not in prog   # 失败后不再往下
 
 
-def test_gpu_oom_retries_only_the_failed_stage_once_on_cpu(tmp_path):
+@pytest.mark.parametrize("gpu_error", [
+    "Out of memory error on GPU 0.",
+    "ExternalError: CUBLAS error(3). [Hint: 'CUBLAS_STATUS_ALLOC_FAILED'.]",
+])
+def test_gpu_oom_retries_only_the_failed_stage_once_on_cpu(tmp_path, gpu_error):
     calls = []
     def run(cmd, capture_output, text, env):
         stage = Path(cmd[1]).stem
         cpu = env.get("CR_OCR_CPU_RETRY") == "1"
         calls.append((stage, cpu))
         if stage == "recognize_tables" and not cpu:
-            return SimpleNamespace(returncode=1, stderr="Out of memory error on GPU 0.")
+            return SimpleNamespace(returncode=1, stderr=gpu_error)
         return SimpleNamespace(returncode=0, stderr="")
     assert parse("c1", contracts_root=tmp_path, runner=run) == {"ok": True}
     assert calls == [("probe_layout", False), ("build_document", False),
