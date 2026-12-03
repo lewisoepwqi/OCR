@@ -33,7 +33,10 @@ def build_ocr():
     """构造 PP-OCRv6_medium OCR 引擎（关文档方向/摆正，留文本行方向分类）。"""
     from paddleocr import PaddleOCR
 
+    options = ({"device": "cpu", "enable_mkldnn": False, "cpu_threads": 2}
+               if os.environ.get("CR_OCR_CPU_RETRY") == "1" else {})
     return PaddleOCR(
+        **options,
         text_detection_model_name=OCR_DET_MODEL,
         text_recognition_model_name=OCR_REC_MODEL,
         use_doc_orientation_classify=False,

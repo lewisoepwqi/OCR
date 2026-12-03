@@ -65,7 +65,14 @@ def recognize(contract_id: str, debug: bool = False) -> dict:
         return {"contract_id": contract_id, "pipeline_version": PIPELINE_VERSION, "seals": []}
 
     from paddlex import create_pipeline
-    pipe = create_pipeline("seal_recognition")
+    options = {}
+    if os.environ.get("CR_OCR_CPU_RETRY") == "1":
+        from paddlex.inference import PaddlePredictorOption
+        predictor = PaddlePredictorOption()
+        predictor.run_mode = "paddle"
+        predictor.cpu_threads = 2
+        options = {"device": "cpu", "pp_option": predictor}
+    pipe = create_pipeline("seal_recognition", **options)
     seal_dir = derived / "seals"
     seal_dir.mkdir(parents=True, exist_ok=True)
 
