@@ -69,3 +69,19 @@ def test_failure_returns_stage_and_writes_progress(tmp_path: Path):
     assert prog["recognize_tables"] == "error"
     assert prog["probe_layout"] == "done" and prog["build_document"] == "done"
     assert "recognize_seals" not in prog   # 失败后不再往下
+
+
+def test_gpu_oom_retries_only_the_failed_stage_once_on_cpu(tmp_path):
+    calls = []
+    def run(cmd, capture_output, text, env):
+        stage = Path(cmd[1]).stem
+        cpu = env.get("CR_OCR_CPU_RETRY") == "1"
+        calls.append((stage, cpu))
+        if stage == "recognize_tables" and not cpu:
+            return SimpleNamespace(returncode=1, stderr="Out of memory error on GPU 0.")
+        return SimpleNamespace(returncode=0, stderr="")
+    assert parse("c1", contracts_root=tmp_path, runner=run) == {"ok": True}
+    assert calls == [("probe_layout", False), ("build_document", False),
+                     ("recognize_tables", False), ("recognize_tables", True),
+                     ("recognize_seals", False)]
+    assert read_progress(tmp_path)[2]["fallback_device"] == "cpu"
